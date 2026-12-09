@@ -293,9 +293,8 @@ mod tests {
     #[test]
     fn regex_declares_its_settings_and_reads_through_them() {
         use declaration::SETTINGS;
-        use xcore::settings::{Applies, Given};
-        assert!(SETTINGS.problems().is_empty(), "{:?}", SETTINGS.problems());
-        let given = |name: &str, value: &str| (name.to_string(), Given::Text(value.to_string()));
+        use xcore::settings::{Applies, given};
+        SETTINGS.assert_sound();
         let factory = RegexContractFactory;
         let lines = factory
             .open(
