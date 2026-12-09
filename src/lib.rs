@@ -12,8 +12,9 @@
 //! match, anchored at both ends, and each departure names its line — the
 //! shape of a flat file whose every record has one form. A Location says which
 //! in its `scope` setting; the C boundary's `load` carries one string, so
-//! there `lines:<pattern>` is per line and anything else is whole. The syntax is the `regex` crate's: finite automata, no backreferences,
-//! linear in the input, so an operator's pattern cannot stall a Location.
+//! there `lines:<pattern>` is per line and anything else is whole. The
+//! syntax is the `regex` crate's: finite automata, no backreferences, linear
+//! in the input, so an operator's pattern cannot stall a Location.
 //!
 //! **Built with its `declaration` feature alone** the crate is
 //! [`declaration`].
@@ -45,6 +46,7 @@ pub enum Scope {
 
 /// The regular-expression contract, bare or bound to a pattern.
 #[cfg(feature = "default")]
+#[derive(Debug)]
 pub struct RegexContract {
     descriptor: ContractDescriptor,
     bound: Option<(Regex, Scope)>,
@@ -56,7 +58,7 @@ impl RegexContract {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            descriptor: descriptor("regex"),
+            descriptor: descriptor("regex".to_string()),
             bound: None,
         }
     }
@@ -75,7 +77,7 @@ impl RegexContract {
             Scope::Lines => format!("regex:lines:{pattern}"),
         };
         Ok(Self {
-            descriptor: descriptor(&id),
+            descriptor: descriptor(id),
             bound: Some((compiled, scope)),
         })
     }
@@ -95,9 +97,9 @@ impl Default for RegexContract {
 }
 
 #[cfg(feature = "default")]
-fn descriptor(id: &str) -> ContractDescriptor {
+fn descriptor(id: String) -> ContractDescriptor {
     ContractDescriptor {
-        id: ContractId(id.to_string()),
+        id: ContractId(id),
         version: "1".to_string(),
         representation: "text/plain".to_string(),
     }
@@ -164,6 +166,7 @@ impl Contract for RegexContract {
 /// The C boundary's `load` carries one string, so there `lines:<pattern>`
 /// binds per line and anything else binds whole.
 #[cfg(feature = "default")]
+#[derive(Debug)]
 pub struct RegexContractFactory;
 
 #[cfg(feature = "default")]
@@ -218,34 +221,40 @@ mod tests {
         let bare = RegexContract::new();
         assert!(
             bare.validate(&stream(b"anything"))
-                .expect("validates")
+                .expect("a Stream in memory should be judged")
                 .valid
         );
-        let broken = bare.validate(&stream(&[0xff, 0xfe])).expect("validates");
+        let broken = bare
+            .validate(&stream(&[0xff, 0xfe]))
+            .expect("a Stream in memory should be judged");
         assert_eq!(broken.issues[0].code, "malformed");
         assert_eq!(broken.issues[0].path.as_deref(), Some("byte 0"));
     }
 
     #[test]
     fn whole_scope_is_anchored_at_both_ends() {
-        let bound = RegexContract::with_pattern(r"[A-Z]{2}\d{4}", Scope::Whole).expect("pattern");
+        let bound = RegexContract::with_pattern(r"[A-Z]{2}\d{4}", Scope::Whole)
+            .expect("the pattern should compile");
         assert!(
             bound
                 .validate(&stream(b"SE1234\n"))
-                .expect("validates")
+                .expect("a Stream in memory should be judged")
                 .valid
         );
-        let wrong = bound.validate(&stream(b"xSE1234")).expect("validates");
+        let wrong = bound
+            .validate(&stream(b"xSE1234"))
+            .expect("a Stream in memory should be judged");
         assert_eq!(wrong.issues[0].code, "pattern");
         assert_eq!(bound.descriptor().id.0, r"regex:[A-Z]{2}\d{4}");
     }
 
     #[test]
     fn lines_scope_names_each_line_that_departs() {
-        let bound = RegexContract::with_pattern(r"\d+;\w+", Scope::Lines).expect("pattern");
+        let bound = RegexContract::with_pattern(r"\d+;\w+", Scope::Lines)
+            .expect("the pattern should compile");
         let held = bound
             .validate(&stream(b"1;a\n\n2;b\nthree;c\n4 d\n"))
-            .expect("validates");
+            .expect("a Stream in memory should be judged");
         assert!(!held.valid);
         let lines: Vec<&str> = held
             .issues
@@ -258,33 +267,44 @@ mod tests {
     #[test]
     fn a_bad_pattern_is_refused_when_bound_not_when_validating() {
         let error = RegexContract::with_pattern("(unclosed", Scope::Whole)
-            .err()
-            .expect("refused");
+            .expect_err("an unclosed group should be refused");
         assert!(error.message.starts_with("pattern refused"));
     }
 
     #[test]
     fn identify_is_the_text_claim_alone() {
-        let bound = RegexContract::with_pattern("x", Scope::Whole).expect("pattern");
-        assert!(bound.identify(&stream(b"not x")).expect("identifies"));
-        assert!(!bound.identify(&stream(&[0xff])).expect("identifies"));
+        let bound =
+            RegexContract::with_pattern("x", Scope::Whole).expect("the pattern should compile");
+        assert!(
+            bound
+                .identify(&stream(b"not x"))
+                .expect("a Stream in memory should be looked at")
+        );
+        assert!(
+            !bound
+                .identify(&stream(&[0xff]))
+                .expect("a Stream in memory should be looked at")
+        );
     }
 
     #[test]
     fn the_factory_reads_the_scope_off_the_reference() {
         let factory = RegexContractFactory;
         assert_eq!(factory.technology(), "regex");
-        assert_eq!(factory.load("").expect("bare").descriptor().id.0, "regex");
-        assert_eq!(
-            factory.load("a+").expect("whole").descriptor().id.0,
-            "regex:a+"
-        );
-        let lines = factory.load("lines:a+").expect("lines");
+        let bare = factory
+            .load("")
+            .expect("an empty reference should load the bare contract");
+        assert_eq!(bare.descriptor().id.0, "regex");
+        let whole = factory.load("a+").expect("a pattern should bind whole");
+        assert_eq!(whole.descriptor().id.0, "regex:a+");
+        let lines = factory
+            .load("lines:a+")
+            .expect("a pattern after lines: should bind per line");
         assert_eq!(lines.descriptor().id.0, "regex:lines:a+");
         assert!(
             lines
                 .validate(&stream(b"a\naa\n"))
-                .expect("validates")
+                .expect("a Stream in memory should be judged")
                 .valid
         );
         assert!(factory.load("(").is_err());
@@ -301,19 +321,26 @@ mod tests {
                 Applies::Receive,
                 &[given("reference", "[A-Z]+"), given("scope", "lines")],
             )
-            .expect("bound per line");
+            .expect("a pattern should bind per line");
         assert_eq!(lines.descriptor().id.0, "regex:lines:[A-Z]+");
         let text = stream(b"AB\ncd\n");
-        assert_eq!(lines.validate(&text).expect("validates").issues.len(), 1);
+        assert_eq!(
+            lines
+                .validate(&text)
+                .expect("a Stream in memory should be judged")
+                .issues
+                .len(),
+            1
+        );
         let whole = factory
             .open(Applies::Send, &[given("reference", "[A-Z]+")])
-            .expect("bound whole by default");
+            .expect("a pattern should bind whole by default");
         assert_eq!(whole.descriptor().id.0, "regex:[A-Z]+");
         assert!(factory.open(Applies::Both, &[]).is_ok(), "bare");
         let refused = factory
             .open(Applies::Receive, &[given("scope", "rows")])
             .err()
-            .expect("a scope that is not a choice is refused");
+            .expect("a scope that is not a choice should be refused");
         assert!(refused.message.contains("scope"), "{}", refused.message);
     }
 }
